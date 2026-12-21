@@ -4,6 +4,15 @@ import java.io.IOException
 
 /** AAP has no IDR request. Escalate an unanswered gain notification to a bounded focus cycle. */
 internal class AapVideoRecovery(private val now: () -> Long, private val focus: (Int) -> Unit) {
+    private companion object {
+        /**
+         * A static Android Auto screen (for example the app drawer, a parked map or a setup
+         * dialog) legitimately stops producing video frames. Keep retrying long enough for the
+         * user to interact with it instead of treating the quiet display as a dead session.
+         */
+        const val RECONNECT_TIMEOUT_MS = 120_000L
+    }
+
     private var projected = true
     private var closed = false
     private var waitingSince: Long? = null
@@ -31,7 +40,7 @@ internal class AapVideoRecovery(private val now: () -> Long, private val focus: 
         }
         val since = waitingSince ?: return
         if (cycles >= 3) {
-            if (time - since >= 5000) throw IOException("Android Auto video did not recover; reconnect the input source")
+            if (time - since >= RECONNECT_TIMEOUT_MS) throw IOException("Android Auto video did not recover; reconnect the input source")
             return
         }
         if (time - since < 2000 || lastCycle?.let { time - it < 10000 } == true) return

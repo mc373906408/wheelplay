@@ -56,8 +56,10 @@ class AapVideoRecoveryTest {
             time += 250; recovery.tick()
             assertEquals(1, modes.last())
         }
-        time = 27249; recovery.tick()
-        time = 27250
+        // A quiet (static) AA screen must not tear down the session after only a few seconds.
+        time = 27250; recovery.tick()
+        time = 142249; recovery.tick()
+        time = 142250
         val error = assertThrows(IOException::class.java) { recovery.tick() }
         assertTrue(error.message!!.contains("reconnect"))
         assertEquals(3, modes.count { it == 2 })
