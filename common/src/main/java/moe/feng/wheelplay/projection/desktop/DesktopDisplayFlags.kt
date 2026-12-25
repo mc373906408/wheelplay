@@ -9,6 +9,7 @@ internal object DesktopDisplayFlags {
     private const val SHOW_SYSTEM_DECORATIONS = 1 shl 9
     private const val TRUSTED = 1 shl 10
     private const val OWN_DISPLAY_GROUP = 1 shl 11
+    private const val ALWAYS_UNLOCKED = 1 shl 12
     private const val OWN_FOCUS = 1 shl 14
 
     // Match the existing trusted-display path; older systems keep the undecorated path.
@@ -20,7 +21,7 @@ internal object DesktopDisplayFlags {
         }
         var flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
             SUPPORTS_TOUCH or DESTROY_CONTENT_ON_REMOVAL
-        if (sdk >= 33) flags = flags or TRUSTED or OWN_DISPLAY_GROUP
+        if (sdk >= 33) flags = flags or TRUSTED or OWN_DISPLAY_GROUP or ALWAYS_UNLOCKED
         if (sdk >= 34) flags = flags or OWN_FOCUS
         if (systemDecorations) flags = flags or SHOW_SYSTEM_DECORATIONS
         return flags

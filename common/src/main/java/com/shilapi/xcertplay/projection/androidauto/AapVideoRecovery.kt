@@ -1,64 +1,50 @@
 package com.shilapi.xcertplay.projection.androidauto
 
-import java.io.IOException
-
-/** AAP has no IDR request. Escalate an unanswered gain notification to a bounded focus cycle. */
+/**
+ * Requests projected video focus to encourage a fresh IDR without ever switching AA
+ * to VIDEO_FOCUS_NATIVE.
+ *
+ * Sending focus mode 2 (VIDEO_FOCUS_NATIVE) tells Android Auto to leave projection
+ * and display its phone-native UI, restarting AA's video encoder and pausing Car App
+ * screens. Repeating focus mode 1 (VIDEO_FOCUS_PROJECTED) is idempotent once AA is
+ * already projected, and brings AA back to projection with an IDR when it is not.
+ */
 internal class AapVideoRecovery(private val now: () -> Long, private val focus: (Int) -> Unit) {
     private companion object {
-        /**
-         * A static Android Auto screen (for example the app drawer, a parked map or a setup
-         * dialog) legitimately stops producing video frames. Keep retrying long enough for the
-         * user to interact with it instead of treating the quiet display as a dead session.
-         */
-        const val RECONNECT_TIMEOUT_MS = 120_000L
+        const val FOCUS_REQUEST_INTERVAL_MS = 2_500L
     }
 
-    private var projected = true
     private var closed = false
-    private var waitingSince: Long? = null
-    private var regainAt: Long? = null
-    private var lastNudge: Long? = null
-    private var lastCycle: Long? = null
-    private var cycles = 0
+    private var waitingForIdr = false
+    private var lastRequestAt: Long? = null
 
     @Synchronized fun request() {
-        if (closed || !projected) return
-        val time = now()
-        if (waitingSince == null) waitingSince = time
-        if (regainAt != null || lastNudge?.let { time - it < 500 } == true) return
-        lastNudge = time
-        focus(1)
+        if (closed) return
+        waitingForIdr = true
+        sendFocus1IfDue()
     }
 
-    /** Called by the send worker even when no packets arrive from the phone. */
     @Synchronized fun tick() {
-        if (closed || !projected) return
+        if (closed || !waitingForIdr) return
+        sendFocus1IfDue()
+    }
+
+    private fun sendFocus1IfDue() {
         val time = now()
-        regainAt?.let {
-            if (time >= it) { regainAt = null; waitingSince = time; focus(1) }
-            return
+        val last = lastRequestAt
+        if (last == null || time - last >= FOCUS_REQUEST_INTERVAL_MS) {
+            lastRequestAt = time
+            focus(1)
         }
-        val since = waitingSince ?: return
-        if (cycles >= 3) {
-            if (time - since >= RECONNECT_TIMEOUT_MS) throw IOException("Android Auto video did not recover; reconnect the input source")
-            return
-        }
-        if (time - since < 2000 || lastCycle?.let { time - it < 10000 } == true) return
-        cycles++
-        lastCycle = time
-        regainAt = time + 250
-        focus(2)
     }
 
     @Synchronized fun recovered() {
-        // An in-flight IDR from before the release must not cancel the required regain.
-        if (regainAt == null) waitingSince = null
+        waitingForIdr = false
     }
 
     @Synchronized fun setProjected(value: Boolean) {
-        projected = value
-        if (!value) { waitingSince = null; regainAt = null }
+        // Keyframe requests remain allowed in any focus mode.
     }
 
-    @Synchronized fun close() { closed = true; waitingSince = null; regainAt = null }
+    @Synchronized fun close() { closed = true; waitingForIdr = false }
 }

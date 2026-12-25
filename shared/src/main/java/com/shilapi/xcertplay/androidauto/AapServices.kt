@@ -17,7 +17,11 @@ object AapServices {
             bytes(2, AapProto.build { number(1, WIDTH.toLong()); number(2, HEIGHT.toLong()) })
         }) })
         for (channel in 4..6) bytes(1, AapProto.build { number(1, channel.toLong()); bytes(3, AapProto.build {
-            number(1, 1); number(2, (channel - 3).toLong()); bytes(3, audioConfig(channel))
+            // Stream type 2 maps to iBi=1 which CarAudioServiceMigration's policy rejects
+            // (IllegalStateException "Unsupported stream type: 1" -> startRequiredServices fails).
+            // Use valid types: 1 -> GUIDANCE (iBi=5, 16kHz mono), 3 -> MEDIA (iBi=3, 48kHz stereo).
+            val streamType = if (channel == 6) 3L else 1L
+            number(1, 1); number(2, streamType); bytes(3, audioConfig(channel))
         }) })
         if (microphone) bytes(1, AapProto.build { number(1, 7); bytes(5, AapProto.build { number(1, 1); bytes(2, audioConfig(7)) }) })
         text(2, "WheelPlay"); text(3, "Projection"); text(4, "2026"); text(5, "WheelPlay")

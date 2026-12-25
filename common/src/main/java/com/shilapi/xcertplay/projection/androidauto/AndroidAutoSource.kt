@@ -48,8 +48,10 @@ internal class AndroidAutoSource(private val context: Context, private val mode:
             val (host, port) = tcpEndpoint()
             AapTcpConnection(host, port)
         }
-        val microphone = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-            AirPlayPersistence.loadMicrophoneSource(context) == CarPlayMicrophoneSource.ANDROID
+        // AA's CarAudioServiceMigration requires the head unit to advertise a microphone service.
+        // Advertise AA mic capability whenever RECORD_AUDIO is granted (independent of the global
+        // CarPlay microphone_source=BROWSER preference). AA only opens the mic on voice requests.
+        val microphone = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val session = AndroidAutoSession(context, descriptor, connection, microphone, outputFactory)
         // The runtime admits this session immediately, so Stop can interrupt connect/USB permission/handshake.
         CompletableFuture.completedFuture(session)
@@ -60,7 +62,12 @@ internal class AndroidAutoSession(private val context: Context, override val des
     private val connection: AapConnection, private val micEnabled: Boolean,
     private val outputFactory: () -> ProjectionVideoOutput) : ProjectionSession {
     override val capabilities = ProjectionCapabilities(setOf(VideoIngressKind.ENCODED), 10, nightMode = true,
-        audioPlayback = true, microphone = micEnabled, browserAudio = false, browserMicrophone = false, cancellation = ProjectionCancellation.NATIVE)
+        // AA's PCM can go either to the phone speaker or, when a browser viewer is attached and
+        // "browser audio" is enabled, to the browser through WebSession.audio (AapAudio below).
+        // browserMicrophone=micEnabled lets WebSession route browser WebRTC mic to AapAudio when the user
+        // selects BROWSER as microphone source and opens the HTTPS console (https://host:8443).
+        // Must stay tied to micEnabled because capabilities require !browserMicrophone || microphone.
+        audioPlayback = true, microphone = micEnabled, browserAudio = true, browserMicrophone = micEnabled, cancellation = ProjectionCancellation.NATIVE)
     @Volatile override var statusText = "Android Auto: connecting"
         private set
     @Volatile private var ready = false
@@ -91,8 +98,18 @@ internal class AndroidAutoSession(private val context: Context, override val des
     @Volatile private var night = false
     @Volatile private var nightSubscribed = false
     private val videoRecovery = AapVideoRecovery(android.os.SystemClock::elapsedRealtime) { mode ->
-        if (mode == 2) { frames.clear(); waitForIdr = true }
-        send(2, 0x8008, AapProto.build { number(1, mode.toLong()); number(2, if (mode == 1) 1 else 0) })
+        // 0x8008 mode=1 (VIDEO_FOCUS_PROJECTED) is required for AA to enter projection and
+        // launch its CarVirtualDeviceActivity on (re)connection. Repeating mode=1 once already
+        // projected is idempotent in gearhead (no focus loss, no encoder restart).
+        // NEVER send mode=2 (VIDEO_FOCUS_NATIVE), which switches AA to its phone-native UI.
+        if (mode != 1) return@AapVideoRecovery
+        send(2, 0x8008, AapProto.build { number(1, 1L); number(2, 1L) })
+        runCatching {
+            context.sendBroadcast(
+                android.content.Intent("io.github.stashboy.aa.pwned.action.AA_KEYFRAME")
+                    .setPackage("com.google.android.projection.gearhead")
+            )
+        }
     }
     private val micCredits = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var micWindow = 0
@@ -271,8 +288,7 @@ internal class AndroidAutoSession(private val context: Context, override val des
         }
     }
     private fun microphoneAllowed(): Boolean = micEnabled && !stopping.get() &&
-        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-        AirPlayPersistence.loadMicrophoneSource(context) == CarPlayMicrophoneSource.ANDROID
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun send(channel: Int, type: Int, body: ByteArray): Boolean {
         if (stopping.get()) return false
