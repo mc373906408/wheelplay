@@ -1,9 +1,9 @@
 package com.shilapi.xcertplay.androidauto
 
-/** Fixed 1080p H.264 profile (trying 1920x1080). Only channels implemented by the receiver are advertised. */
+/** Fixed 720p H.264 profile. Only channels implemented by the receiver are advertised. */
 object AapServices {
-    const val WIDTH = 1920
-    const val HEIGHT = 1080
+    const val WIDTH = 1280
+    const val HEIGHT = 720
     val channels = setOf(1, 2, 3, 4, 5, 6)
     fun discovery(microphone: Boolean) = AapProto.build {
         bytes(1, AapProto.build { number(1, 1); bytes(2, AapProto.build {
@@ -11,7 +11,7 @@ object AapServices {
         }) })
         bytes(1, AapProto.build { number(1, 2); bytes(3, AapProto.build {
             number(1, 3); number(5, 1)
-            bytes(4, AapProto.build { number(1, 3); number(2, 2); number(3, 0); number(4, 0); number(5, 240); number(8, 10000); number(10, 3) })
+            bytes(4, AapProto.build { number(1, 2); number(2, 2); number(3, 0); number(4, 0); number(5, 160); number(8, 10000); number(10, 3) })
         }) })
         bytes(1, AapProto.build { number(1, 3); bytes(4, AapProto.build {
             bytes(2, AapProto.build { number(1, WIDTH.toLong()); number(2, HEIGHT.toLong()) })
