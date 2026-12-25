@@ -162,7 +162,14 @@ function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, p
       await new Promise(resolve => setImmediate(resolve));
     },
     pointer(type, x = 100, surface = 'screen') { element(surface).handlers[type]({ pointerId: 1, pointerType: 'touch', clientX: x, clientY: 100, preventDefault() {} }); },
-    flushMoves() { const callbacks = [...raf.values()]; raf.clear(); callbacks.forEach(fn => fn()); },
+    flushMoves() {
+      clockNow += 15;
+      for (;;) {
+        const entry = [...timers].find(([, timer]) => timer.at <= clockNow);
+        if (!entry) break;
+        timers.delete(entry[0]); entry[1].fn();
+      }
+    },
     retry() {
       const [id, timer] = [...timers].find(([, t]) => t.delay === 10);
       timers.delete(id); timer.fn();
@@ -438,7 +445,7 @@ test('actual image onload retries ACK and preserves down/up during browser conge
   assert.deepEqual(ws.sent.slice(2).map(m => m.contacts[0].down), [true, true, false]);
 });
 
-test('disconnect drops pending ACK and old animation callbacks cannot send into a new gesture', async () => {
+test('disconnect drops pending ACK and old touch timers cannot send into a new gesture', async () => {
   const f = fixture(), old = await f.connect(); f.frame(old); f.pointer('pointerdown');
   f.pointer('pointermove', 200);
   old.bufferedAmount = 8192; old.onmessage({ data: {} });
@@ -451,6 +458,21 @@ test('disconnect drops pending ACK and old animation callbacks cannot send into 
   assert.equal(current.sent.length, before);
   assert.equal([...f.timers.values()].some(t => t.delay === 10), false);
   assert.equal(old.sent.filter(m => m.type === 'ack').length, 1);
+});
+
+test('touch moves keep flowing without requestAnimationFrame when window is minimized or occluded', async () => {
+  const f = fixture(), ws = await f.connect(); f.frame(ws);
+  f.pointer('pointerdown', 100, 'touch-surface');
+  for (let i = 1; i <= 10; i++) {
+    f.pointer('pointermove', 100 + i * 10, 'touch-surface');
+    f.advance(16);
+  }
+  f.pointer('pointerup', 200, 'touch-surface');
+  const touches = ws.sent.filter(m => m.type === 'touch');
+  const held = touches.filter(m => m.contacts.length === 1 && m.contacts[0].down);
+  assert.equal(held.length, 11); // initial down + 10 timer-sampled moves, rAF never fired
+  assert.ok(held.at(-1).contacts[0].x > held[1].contacts[0].x);
+  assert.equal(touches.at(-1).contacts[0].down, false);
 });
 
 test('pending movement is cancelled at up before another down', async () => {

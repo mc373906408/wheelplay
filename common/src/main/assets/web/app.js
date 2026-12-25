@@ -1027,7 +1027,7 @@ if (typeof document !== 'undefined') {
   let sourceRequestTimer = null;
   let socket = null, stopped = true, paired = false, retry = null, attempts = 0;
   let width = 1280, height = 720, live = false, lastStatus = 0, rtcMedia = {};
-  let heartbeat = null, movePending = false, moveGeneration = 0, outbox = null;
+  let heartbeat = null, movePending = false, moveGeneration = 0, moveTimer = null, lastMoveSentAt = 0, outbox = null;
   let authGeneration = 0, deviceCredential = null, storageAvailable = false;
   let launchPresentation = null;
   const locationOption = $('browser-location');
@@ -1370,7 +1370,7 @@ if (typeof document !== 'undefined') {
     if (!ignoreZoomOption.checked) return;
     syncDisplayZoom(); scheduleViewportReport();
   });
-  function cancelMove() { moveGeneration++; movePending = false; }
+  function cancelMove() { moveGeneration++; movePending = false; if (moveTimer !== null) { clearTimeout(moveTimer); moveTimer = null; } }
   function contacts() { return [...pointers.values()].map(p => ({ id: p.id, x: p.x, y: p.y, down: true })); }
   function release() {
     cancelMove(); pointers.clear(); desktop.release(false);
@@ -2010,10 +2010,14 @@ if (typeof document !== 'undefined') {
     const used = new Set([...pointers.values()].map(p => p.id));
     let id = 0; while (used.has(id)) id++;
     pointers.set(event.pointerId, { id, ...point });
-    surface.setPointerCapture(event.pointerId);
+    try { surface.setPointerCapture(event.pointerId); } catch (_) {}
     cancelMove();
+    lastMoveSentAt = performance.now();
     send({ type: 'touch', contacts: contacts() });
   });
+  // Touch sampling must not depend on requestAnimationFrame: when the window is minimized,
+  // occluded or idle, Chromium throttles rAF to ~1-2Hz and collapses drags into 2-3 points.
+  // A timer-based 14ms throttle keeps a smooth touch stream in every window state.
   surface.addEventListener('pointermove', event => {
     const p = pointers.get(event.pointerId); if (!p) return;
     const point = mapPoint(event.clientX, event.clientY, surface.getBoundingClientRect(), width, height, true);
@@ -2022,16 +2026,27 @@ if (typeof document !== 'undefined') {
     if (!movePending) {
       movePending = true;
       const generation = moveGeneration;
-      requestAnimationFrame(() => {
-        if (generation !== moveGeneration) return;
+      const delay = Math.max(0, 14 - (performance.now() - lastMoveSentAt));
+      if (delay <= 0) {
         movePending = false;
+        lastMoveSentAt = performance.now();
         if (pointers.size) send({ type: 'touch', contacts: contacts() }, 'move');
-      });
+      } else {
+        moveTimer = setTimeout(() => {
+          if (generation !== moveGeneration) return;
+          movePending = false;
+          moveTimer = null;
+          lastMoveSentAt = performance.now();
+          if (pointers.size) send({ type: 'touch', contacts: contacts() }, 'move');
+        }, delay);
+      }
     }
   });
   function up(event) {
     const p = pointers.get(event.pointerId); if (!p) return;
+    const point = mapPoint(event.clientX, event.clientY, surface.getBoundingClientRect(), width, height, true);
     cancelMove();
+    if (point) Object.assign(p, point);
     pointers.delete(event.pointerId);
     send({ type: 'touch', contacts: [...contacts(), { ...p, down: false }] });
   }
