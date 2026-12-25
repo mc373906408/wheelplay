@@ -101,14 +101,28 @@ internal class BrowserAudioBridge {
         require(header.int == MIC_MAGIC)
         val id = header.int
         val seq = header.int.toLong() and 0xffff_ffffL
-        val input = route?.inputs?.values?.firstOrNull { it.id == id } ?: return false
+        val inputs = route?.inputs?.values ?: return false
+        // The browser only keeps one micId, but more than one local consumer (AA car mic and the
+        // local IME voice-input relay) can share the same browser capture: mirror to all inputs.
+        val primary = inputs.firstOrNull { it.id == id } ?: inputs.firstOrNull() ?: return false
         val bytes = packet.size - 12
-        require(bytes % (input.config.channels * 2) == 0)
-        require(bytes <= input.config.sampleRate * input.config.channels * 2 / 10)
-        if (seq <= input.lastSequence) return false
-        input.lastSequence = seq
-        input.offer(packet.copyOfRange(12, packet.size))
+        require(bytes % (primary.config.channels * 2) == 0)
+        require(bytes <= primary.config.sampleRate * primary.config.channels * 2 / 10)
+        if (seq <= primary.lastSequence) return false
+        primary.lastSequence = seq
+        val pcm = packet.copyOfRange(12, packet.size)
+        primary.offer(pcm)
+        for (other in inputs) if (other !== primary) other.offer(pcm)
         true
+    }
+
+    /** Opens an extra browser-mic PCM consumer on the current route (used by the local IME relay). */
+    fun openAuxMicrophone(type: Int, config: MicrophoneConfig): PcmInput? = synchronized(lock) {
+        route?.microphone(type, config)
+    }
+
+    fun closeAuxMicrophone(type: Int) {
+        synchronized(lock) { route?.microphoneStopped(type) }
     }
 
     fun createRoute(): RemoteAudioRoute = synchronized(lock) {

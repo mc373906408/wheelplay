@@ -348,6 +348,7 @@ internal object WebSession {
             server = next
             httpPort = port
             error = null
+            BrowserMicRelay.ensureStarted()
             mdns = WebMdns(context.applicationContext)
             experienceContext = context.applicationContext
             var previousSource = inputSession
